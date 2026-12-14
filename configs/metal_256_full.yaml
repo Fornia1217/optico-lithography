@@ -1,0 +1,113 @@
+# Appendix B.4 的 256×256 输入，使用留出验证集后的完整训练池。
+experiment: E3
+seed: 42
+
+paths:
+  lithobench_root: external/lithobench
+  data_root: data
+  data_root_env: LITHOBENCH_DATA_ROOT
+  artifacts_root: artifacts
+  artifacts_root_env: OPTICO_ARTIFACTS_ROOT
+  manifest_dir: manifests # 相对于 artifacts_root。
+  run_dir: runs # 相对于 artifacts_root。
+
+data:
+  dataset: MetalSet
+  train_fraction: 1.00 # 分母为留出验证集后的训练池。
+  validation_fraction_of_upstream_train: 0.10
+  reference_mask: pixelILT
+  source_size: [1024, 1024]
+  input_size: [256, 256]
+  downsampling: average_pool
+  pooling_factor: 4
+
+model:
+  name: OptiCo
+  encoder_channels: [32, 64, 128]
+  bottleneck_blocks: 4
+  backbone:
+    depthwise_kernel_size: 7
+    expansion_ratio: 2
+    norm: batch_norm
+  op:
+    enabled: true
+    kernel: fresnel
+    kernel_size: 11
+    weight_mode: standard_depthwise
+    wavefront: learnable_per_channel # 每个块分别持有逐通道参数。
+    wavelength_nm: 193.0
+    propagation_distance_nm: 265.0
+    kernel_grid_spacing_nm: 64.0
+  cc_enabled: true
+  mc_enabled: true
+  imaginary_residual: false
+  e4:
+    kernel: greens
+  decoder_projection: real
+  output_activation: sigmoid
+
+training:
+  batch_size: 8 # 有效 batch size。
+  micro_batch_size: 1
+  grad_accum_steps: 8
+  num_workers: 0
+  amp: auto # CUDA 自动启用，可设为 true 或 false。
+  optimizer: Adam
+  learning_rate: 0.001
+  loss_reduction: mean
+  stage1:
+    epochs: 2
+    loss: mask_mse
+  stage2:
+    epochs: 8
+    loss: nominal_resist_mse_plus_tv
+    lambda_tv: 0.001 # 课设初始值，只用训练侧验证集选择。
+    tv_reduction: directional_means_sum
+    lithosim_config: config/lithosimple.txt # 相对于 LithoBench 根目录。
+    simulation_size: [2048, 2048]
+    mask_resize: bilinear
+    align_corners: false
+    scheduler:
+      name: StepLR
+      step_size: 4
+      gamma: 0.1
+
+evaluation:
+  datasets: [MetalSet_test, StdMetal]
+  size: [2048, 2048]
+  pixel_area_nm2: 1
+  interpolation: bilinear
+  align_corners: false
+  mask_threshold: 0.5
+  mask_threshold_comparator: ">"
+  l2_reduction: sum
+  postprocess:
+    kernel_size: 3 # 在 2048×2048 原尺度以 3×3 方形开运算后闭运算。
+  representative_limit: 30
+  shot_count:
+    backend: adaptive-boxes
+    size: [256, 256]
+    fallback: python_rectangle_proxy
+  timing:
+    batch_size: 1
+    warmup_iterations: 5
+    synchronize: true
+
+device:
+  priority: [cuda, mps, cpu]
+  probe_mps_fft2_complex64: true
+  mps_cpu_fallback: local
+
+optico_plus:
+  edge_tv:
+    flat_weight: 1.10
+    edge_weight: 0.30
+    corner_weight: 0.10
+    edge_radius: 2
+    corner_radius: 3
+  difficulty_weights:
+    corner_weight: 0.7
+    pattern_weight: 0.3
+    w_min: 0.75
+    w_max: 1.75
+    gamma: 1.5

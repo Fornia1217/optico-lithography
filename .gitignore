@@ -1,0 +1,10 @@
+/.venv/
+/.colab-venv/
+/.tools/
+/external/lithobench/
+/data/
+/artifacts/
+__pycache__/
+.pytest_cache/
+.DS_Store
+/docs/HANDOFF.md
